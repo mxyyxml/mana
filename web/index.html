@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mana</title>
+<meta name="claude:search" content="A 3D arcade driving game in the style of No Hesi. The player drives a blue sedan down an endless curving highway at sunset, passing traffic as closely as possible to build a score multiplier. Works with a keyboard, a gamepad or touch.">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#1d1a3a;color:#fff;font:600 17px/1.5 system-ui,sans-serif;color-scheme:dark}
+canvas{display:block;width:100%;height:100%;outline:none;touch-action:none}
+#cover{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;text-align:center;
+background:linear-gradient(#1d1a3a,#7a3c50 60%,#f2805a 84%,#2a2024 84.2%)}
+#cover[hidden]{display:none}
+h1{margin:0;font-size:52px;line-height:1.05}
+p{margin:0;max-width:34ch}
+button{min-width:200px;min-height:52px;border:0;border-radius:8px;background:#fff;color:#1d1a3a;font:inherit;font-size:20px;cursor:pointer}
+button:disabled{background:#0008;color:#fff;cursor:default}
+button:focus-visible{outline:3px solid #ffd23e;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="canvas" tabindex="0" aria-label="Game view"></canvas>
+<div id="cover">
+<h1>Mana</h1>
+<p>Pass traffic as close and as fast as you dare. Touch a car and it's over.</p>
+<button id="drive" disabled>Loading</button>
+<p>Keyboard: WASD or arrows.<br>Touch: hold left or right to steer, both to brake.</p>
+</div>
+<script src="index.js"></script>
+<script>
+{
+  const button = document.getElementById('drive'), cover = document.getElementById('cover');
+  const fail = e => { console.error(e); cover.hidden = false; button.disabled = true; button.textContent = 'Could not load'; };
+  // The engine is stored gzipped: raw, it is too big for some hosts.
+  const realFetch = window.fetch;
+  window.fetch = async (url, options) => {
+    if (!String(url).endsWith('index.wasm')) return realFetch(url, options);
+    const packed = await realFetch('engine.bin');
+    if (!packed.ok) throw new Error('engine.bin: ' + packed.status);
+    return new Response(packed.body.pipeThrough(new DecompressionStream('gzip')), { headers: { 'Content-Type': 'application/wasm' } });
+  };
+  const engine = new Engine({
+    canvas: document.getElementById('canvas'), executable: 'index', mainPack: 'game.bin',
+    canvasResizePolicy: 2, focusCanvas: true, args: ['--audio-driver', 'Dummy'],
+    onProgress: n => { button.textContent = 'Loading ' + (n / 1048576).toFixed(0) + ' MB'; },
+  });
+  Promise.all([engine.init('index'), engine.preloadFile('game.bin', 'game.bin')]).then(() => {
+    button.disabled = false;
+    button.textContent = 'Drive';
+    button.focus();
+    button.onclick = () => {
+      button.disabled = true;
+      button.textContent = 'Starting';
+      engine.start({ args: ['--main-pack', 'game.bin', '--audio-driver', 'Dummy'] }).then(() => { cover.hidden = true; canvas.focus(); }, fail);
+    };
+  }, fail);
+}
+</script>
+</body>
+</html>

@@ -101,6 +101,11 @@ func _initialize() -> void:
 	game.distance = PI / 2 * 250.0 # sharpest left-hander
 	game.drive(0.1, 0.0, 0.0)
 	check(game.curvature() < 0.0 and game.player.position.x > 0.0, "a left bend pushes the car right")
+
+	game.fingers = {0: 10.0}
+	check(game.touch_input() == Vector2(-1, 1), "a finger on the left steers left at full throttle")
+	game.fingers = {0: 10.0, 1: 1e4}
+	check(game.touch_input() == Vector2(0, -1), "both sides brake")
 	game.free()
 	await test_multiplayer()
 	quit(1 if failed else 0)

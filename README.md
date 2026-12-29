@@ -14,6 +14,12 @@ One player presses Host; the others type that player's IP address and press Join
 
 Open the Spotify desktop app, then press M to play or pause and N for the next track. The game only sends play and next commands to the app: Spotify's developer policy does not allow games to use its API.
 
+## Browser version
+
+`web/build.sh <godot binary> <output folder>` builds it, once Godot's web export templates are installed. It runs on any static host. It has no multiplayer or radio: browsers cannot use the network connections they need.
+
+On a touch screen the car accelerates by itself: hold the left or right half to steer, both to brake.
+
 ## Changing things
 
 The numbers that set the feel (speed, grip, traffic, scoring) are at the top of `main.gd`.

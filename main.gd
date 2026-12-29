@@ -56,6 +56,9 @@ var traffic: Array[Dictionary] = []
 var others := {}
 var synced := false
 var send_left := 0.0
+## Fingers on the screen by index. The first touch switches to automatic throttle.
+var fingers := {}
+var touch_mode := false
 var player := make_bmw(Color(0.02, 0.2, 0.65))
 var scenery := Node3D.new()
 
@@ -87,6 +90,10 @@ func _ready() -> void:
 	multiplayer.connection_failed.connect(leave.bind("Could not reach that host"))
 	multiplayer.server_disconnected.connect(leave.bind("The host left"))
 	multiplayer.peer_disconnected.connect(remove_other)
+	if OS.has_feature("web"):
+		$HUD/Net.hide() # browsers have no UDP sockets and cannot reach the Spotify app
+	get_window().size_changed.connect(fit_screen)
+	fit_screen()
 	restart()
 
 
@@ -104,7 +111,32 @@ func restart() -> void:
 		distance = maxf(distance, others[id].distance)
 	for car in traffic:
 		car.gap = INF
-	$HUD/Message.text = "Cut close to traffic to score\nWASD / arrows / gamepad"
+	$HUD/Message.text = "Cut close to traffic to score\nWASD, arrows, gamepad or touch"
+
+
+func fit_screen() -> void:
+	var portrait := get_window().size.y > get_window().size.x
+	get_window().content_scale_size = Vector2i(720, 1280) if portrait else Vector2i(1280, 720)
+	camera.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventScreenTouch:
+		touch_mode = true
+		if event.pressed:
+			fingers[event.index] = event.position.x
+			if crashed:
+				restart()
+		else:
+			fingers.erase(event.index)
+
+
+## Left half steers left, right half steers right, both at once brakes.
+func touch_input() -> Vector2:
+	var middle := get_viewport().get_visible_rect().size.x / 2
+	var left := fingers.values().any(func(x): return x < middle)
+	var right := fingers.values().any(func(x): return x >= middle)
+	return Vector2(float(right) - float(left), -1.0 if left and right else 1.0)
 
 
 func _process(delta: float) -> void:
@@ -115,6 +147,10 @@ func _process(delta: float) -> void:
 			restart()
 		throttle = Input.get_axis("ui_down", "ui_up")
 		steer = Input.get_axis("ui_left", "ui_right")
+		if touch_mode:
+			var touch := touch_input()
+			steer += touch.x
+			throttle = touch.y
 	# Capped so a frame hitch cannot jump the player through a car.
 	step(minf(delta, 0.05), throttle, steer)
 
@@ -215,7 +251,7 @@ func crash() -> void:
 	side_speed = 0.0
 	combo = 1
 	best = maxi(best, score)
-	$HUD/Message.text = "CRASHED   %d points\nEnter / Space / gamepad A to go again" % score
+	$HUD/Message.text = "CRASHED   %d points\nTap, Enter, Space or gamepad A to go again" % score
 
 
 func host() -> void:
