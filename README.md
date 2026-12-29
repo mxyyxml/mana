@@ -6,6 +6,16 @@ Open the folder in [Godot 4.5](https://godotengine.org/download) or later and pr
 
 Drive with WASD, arrows or a gamepad's left stick. Enter, Space or gamepad A restarts after a crash.
 
+## Multiplayer
+
+One player presses Host; the others type that player's IP address and press Join (up to 32 players). On the same Wi-Fi it works as is. Over the internet the host must forward UDP port 7777 on their router, or everyone can join a VPN such as Tailscale. Players see the same traffic and drive through each other.
+
+## Radio
+
+Open the Spotify desktop app, then press M to play or pause and N for the next track. The game only sends play and next commands to the app: Spotify's developer policy does not allow games to use its API.
+
+## Changing things
+
 The numbers that set the feel (speed, grip, traffic, scoring) are at the top of `main.gd`.
 
 Tests: `godot --headless --script test.gd`

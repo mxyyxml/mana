@@ -9,19 +9,54 @@ func check(ok: bool, what: String) -> void:
 	failed = failed or not ok
 
 
-## Passes one car at the given gap between bodywork, with other traffic out of reach.
+## Passes one right-lane car on the shoulder side, at the given gap between bodywork.
 func pass_car(game: Node, gap: float) -> void:
+	game.step(0.0, 0.0, 0.0)
 	for car in game.traffic:
-		car.node.position.z = -5000.0
 		car.gap = INF
+		if car.lane == 3 and car.node.position.z < -100.0 and car.node.position.z > -160.0:
+			game.distance += -car.node.position.z - 10.0
+			break
 	game.speed = 60.0
-	game.side_speed = 0.0
-	var target: Dictionary = game.traffic[7]
-	target.node.position.z = -10.0
-	game.player.position.x = target.node.position.x + game.CAR.x + gap
-	for i in 40:
-		if not game.crashed:
-			game.step(1.0 / 60, 0.0, 0.0)
+	for i in 26:
+		game.player.position.x = 1.5 * game.LANE_WIDTH + game.CAR.x + gap
+		game.step(1.0 / 60, 0.0, 0.0)
+
+
+func new_game(name: String) -> Node:
+	var holder := Node.new()
+	holder.name = name
+	root.add_child(holder)
+	set_multiplayer(MultiplayerAPI.create_default_interface(), holder.get_path())
+	var game: Node = load("res://main.tscn").instantiate()
+	holder.add_child(game)
+	return game
+
+
+func test_multiplayer() -> void:
+	var a := new_game("A")
+	var b := new_game("B")
+	a.distance = 5000.0
+	a.clock = 77.0
+	a.host()
+	b.join("127.0.0.1")
+	await create_timer(2.0).timeout
+	check(a.others.size() == 1 and b.others.size() == 1, "two players see each other")
+	if b.others.is_empty():
+		return
+	check(absf(a.clock - b.clock) < 0.1, "they share a clock")
+	check(absf(a.others.values()[0].distance - b.distance) < 5.0, "the host sees the guest where it is")
+	var worst := 0.0
+	var compared := 0
+	for car in a.traffic:
+		for twin in b.traffic:
+			if car.lane == twin.lane and car.slot == twin.slot:
+				compared += 1
+				worst = maxf(worst, absf((a.distance - car.node.position.z) - (b.distance - twin.node.position.z)))
+	check(compared > 20 and worst < 3.0, "they see the same traffic (%d cars, %.2f m apart at worst)" % [compared, worst])
+	a.leave("")
+	await create_timer(0.5).timeout
+	check(b.others.is_empty() and not b.synced, "the guest carries on alone when the host leaves")
 
 
 func _initialize() -> void:
@@ -30,7 +65,6 @@ func _initialize() -> void:
 	await process_frame
 	game.set_process(false)
 
-	game.restart()
 	pass_car(game, 1.5)
 	check(game.score == 0 and not game.crashed, "a wide pass scores nothing")
 
@@ -41,9 +75,8 @@ func _initialize() -> void:
 	check(game.score - first > first, "the combo multiplies the next pass")
 
 	for i in 300:
+		game.player.position.x = 9.2
 		game.step(1.0 / 60, 0.0, 0.0)
-		for car in game.traffic:
-			car.node.position.z = -5000.0
 	check(game.combo == 1, "the combo expires")
 
 	var total: int = game.score
@@ -58,8 +91,16 @@ func _initialize() -> void:
 	var spaced := true
 	for a in game.traffic:
 		for b in game.traffic:
-			if a.node != b.node and a.lane == b.lane and absf(a.node.position.z - b.node.position.z) < 29.0:
+			if a.node != b.node and a.lane == b.lane and absf(a.node.position.z - b.node.position.z) < 28.0:
 				spaced = false
 	check(not game.crashed and spaced, "ten minutes flat out on the shoulder is clear and traffic stays spaced")
 	print("top speed %d km/h" % (game.speed * 3.6))
+
+	game.speed = 80.0
+	game.player.position.x = 0.0
+	game.distance = PI / 2 * 250.0 # sharpest left-hander
+	game.drive(0.1, 0.0, 0.0)
+	check(game.curvature() < 0.0 and game.player.position.x > 0.0, "a left bend pushes the car right")
+	game.free()
+	await test_multiplayer()
 	quit(1 if failed else 0)

@@ -18,3 +18,18 @@ window/stretch/aspect="expand"
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 anti_aliasing/quality/msaa_3d=2
+
+[shader_globals]
+
+road_phase={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+road_size={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+road_length={
+"type": "vec2",
+"value": Vector2(1, 1)
+}
