@@ -11,15 +11,17 @@ func check(ok: bool, what: String) -> void:
 
 ## Passes one right-lane car on the shoulder side, at the given gap between bodywork.
 func pass_car(game: Node, gap: float) -> void:
+	var width := 0.0
 	game.step(0.0, 0.0, 0.0)
 	for car in game.traffic:
 		car.gap = INF
 		if car.lane == 3 and car.node.position.z < -100.0 and car.node.position.z > -160.0:
 			game.distance += -car.node.position.z - 10.0
+			width = car.size.x
 			break
 	game.speed = 60.0
 	for i in 26:
-		game.player.position.x = 1.5 * game.LANE_WIDTH + game.CAR.x + gap
+		game.player.position.x = 1.5 * game.LANE_WIDTH + (game.CAR.x + width) / 2 + gap
 		game.step(1.0 / 60, 0.0, 0.0)
 
 
@@ -64,6 +66,18 @@ func _initialize() -> void:
 	root.add_child(game)
 	await process_frame
 	game.set_process(false)
+
+	for kind in game.Cars.SPECS:
+		var arrays: Array = game.Cars.build(kind).surface_get_arrays(0)
+		var points: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		var bounds := AABB(points[0], Vector3.ZERO)
+		var roof_up := true
+		for i in points.size():
+			bounds = bounds.expand(points[i])
+			if points[i].y > game.Cars.SPECS[kind].cabin[1] + 0.03 and roundi(arrays[Mesh.ARRAY_TEX_UV2][i].y) == game.Cars.CABIN:
+				roof_up = roof_up and arrays[Mesh.ARRAY_NORMAL][i].y > 0.0
+		var size: Vector3 = game.Cars.SPECS[kind].size
+		check(roof_up and absf(bounds.size.z - size.z) < 0.25 and bounds.size.y <= size.y + 0.1, "vehicle %d is right way out and fits its box %s" % [kind, bounds.size])
 
 	pass_car(game, 1.5)
 	check(game.score == 0 and not game.crashed, "a wide pass scores nothing")

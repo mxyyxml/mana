@@ -3,7 +3,8 @@ extends Node3D
 ## behind), so positions never grow large enough to lose float precision.
 ## Everything is simulated on a straight road; bend.gdshader draws the curves.
 
-const CAR := Vector3(1.9, 1.3, 4.5)
+const Cars := preload("res://cars.gd")
+const CAR := Vector3(1.9, 1.44, 4.5)
 const LANE_WIDTH := 3.6
 ## Traffic speed per lane in m/s, left to right. One speed per lane means
 ## traffic never runs into itself.
@@ -15,6 +16,10 @@ const CARS_PER_LANE := 11
 const SPACING := 50.0
 const STRAY := 10.0
 const SEGMENT := 12.0
+## What people really buy: mostly white, silver, grey and black.
+const TRAFFIC_PAINTS: Array[Color] = [
+	Color(0.8, 0.8, 0.78), Color(0.8, 0.8, 0.78), Color(0.45, 0.46, 0.48), Color(0.45, 0.46, 0.48), Color(0.15, 0.16, 0.17),
+	Color(0.02, 0.02, 0.025), Color(0.02, 0.02, 0.025), Color(0.4, 0.02, 0.02), Color(0.03, 0.08, 0.22), Color(0.3, 0.27, 0.2)]
 
 ## The road's centreline is two sine waves added together: width and length in m.
 const CURVE_SIZE := Vector2(100, 12)
@@ -64,7 +69,7 @@ var send_left := 0.0
 ## Fingers on the screen by index. The first touch switches to automatic throttle.
 var fingers := {}
 var touch_mode := false
-var player := make_bmw(Color(0.02, 0.2, 0.65))
+var player := Cars.make(Cars.BMW, Color(0.02, 0.22, 0.75))
 var scenery := Node3D.new()
 ## Drawn in this order; each has update(game), called every frame.
 var effects: Array[Node3D] = [
@@ -104,9 +109,13 @@ func _ready() -> void:
 	for lane in LANE_SPEEDS.size():
 		for i in CARS_PER_LANE:
 			var look := hash(Vector2i(lane, i))
-			var node := make_car(Color.from_hsv(look % 100 / 100.0, 0.3, 0.3 + look / 100 % 60 / 100.0))
+			# Trucks and vans keep to the slow side.
+			var kinds: Array = [Cars.SEDAN, Cars.SEDAN, Cars.SUV] if lane < 2 else [Cars.SEDAN, Cars.SUV, Cars.VAN, Cars.TRUCK]
+			var kind: int = kinds[(i + lane) % kinds.size()]
+			var paint: Color = Color(0.75, 0.75, 0.73) if kind == Cars.TRUCK else TRAFFIC_PAINTS[look % TRAFFIC_PAINTS.size()]
+			var node := Cars.make(kind, paint)
 			add_child(node)
-			traffic.append({"node": node, "lane": lane, "index": i, "slot": 0, "gap": INF})
+			traffic.append({"node": node, "size": Cars.SPECS[kind].size, "lane": lane, "index": i, "slot": 0, "gap": INF})
 	add_child(preload("res://radio.gd").new())
 	$HUD/Net/Row/Host.pressed.connect(host)
 	$HUD/Net/Row/Join.pressed.connect(func(): join(address.text))
@@ -221,7 +230,7 @@ func step(delta: float, throttle: float, steer: float) -> void:
 	send_state(delta)
 
 	camera.position.x = lerpf(camera.position.x, player.position.x, 1.0 - exp(-8.0 * delta))
-	pin_badge(player, distance)
+	roll(player, distance, speed, throttle < 0.0)
 	# Ride the road: lean with half the bank and feel the bumps from the seat.
 	var bank := -curvature() * BANK
 	camera.position.y = 2.6 + bank * camera.position.x + bump(distance) * 0.6
@@ -296,8 +305,8 @@ func move_traffic(car: Dictionary) -> void:
 	node.position = Vector3((car.lane - (LANE_SPEEDS.size() - 1) / 2.0) * LANE_WIDTH, 0, moved - slot * SPACING - stray)
 	if crashed:
 		return
-	if absf(node.position.z) < CAR.z:
-		car.gap = minf(car.gap, absf(node.position.x - player.position.x) - CAR.x)
+	if absf(node.position.z) < (CAR.z + car.size.z) / 2:
+		car.gap = minf(car.gap, absf(node.position.x - player.position.x) - (CAR.x + car.size.x) / 2)
 		if car.gap < 0.0:
 			crash()
 	elif node.position.z > 0.0:
@@ -391,7 +400,7 @@ func receive_state(their_clock: float, their_distance: float, x: float, their_sp
 
 
 func add_other(id: int, at: float, x: float) -> void:
-	var node := make_bmw(Color.from_hsv(id % 360 / 360.0, 0.8, 0.6))
+	var node := Cars.make(Cars.BMW, Color.from_hsv(id % 360 / 360.0, 0.85, 0.6))
 	var tag := Label3D.new()
 	tag.text = "Player %d" % (id % 1000)
 	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -407,13 +416,16 @@ func move_other(other: Dictionary, delta: float) -> void:
 	other.distance += other.speed * delta
 	other.node.position.x = lerpf(other.node.position.x, other.x, 1.0 - exp(-15.0 * delta))
 	other.node.position.z = distance - other.distance
-	pin_badge(other.node, other.distance)
+	roll(other.node, other.distance, other.speed, false)
 	other.node.rotation = Vector3(0, -other.side * 0.015, -other.side * 0.004)
 
 
-## Labels skip the road shader, so lift the badge by hand to where the car is drawn.
-func pin_badge(car: Node3D, at: float) -> void:
-	car.get_node("Badge").position.y = 0.87 + bump(at) - curvature() * BANK * car.position.x
+## Turns the wheels and works the brake lights.
+func roll(car: MeshInstance3D, at: float, at_speed: float, braking: bool) -> void:
+	var material: ShaderMaterial = car.material_override
+	material.set_shader_parameter("spin", fmod(at / Cars.WHEEL_RADIUS, TAU))
+	material.set_shader_parameter("rolling", clampf(at_speed / 20.0, 0.0, 1.0))
+	material.set_shader_parameter("brake", float(braking))
 
 
 func remove_other(id: int) -> void:
@@ -448,118 +460,6 @@ func make_surface(shader: Shader, width: float, columns: int, rows: int) -> Mesh
 	surface.layers = 2
 	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # speckles itself in low sun
 	return surface
-
-
-func make_car(color: Color) -> Node3D:
-	var car := Node3D.new()
-	var body: Array[PackedVector3Array] = []
-	# Cross-sections from nose to tail: z, half width, top height.
-	for s in [[-2.25, 0.8, 0.7], [-2.0, 0.93, 0.8], [-0.9, 0.95, 0.95], [1.7, 0.95, 1.0], [2.15, 0.92, 1.0], [2.25, 0.84, 0.92]]:
-		var w: float = s[1]
-		body.append(PackedVector3Array([
-			Vector3(-w * 0.95, 0.22, s[0]), Vector3(-w, 0.5, s[0]), Vector3(-w + 0.08, s[2], s[0]),
-			Vector3(w - 0.08, s[2], s[0]), Vector3(w, 0.5, s[0]), Vector3(w * 0.95, 0.22, s[0])]))
-	car.add_child(make_hull(body, color))
-	var glass := cabin_ring(0.93, 0.84, -1.0, 1.9)
-	var roof := cabin_ring(1.42, 0.66, -0.2, 1.2)
-	car.add_child(make_hull([glass, roof], Color(0.02, 0.025, 0.03), 0.0, 0.05))
-	car.add_child(make_hull([roof, cabin_ring(1.46, 0.6, -0.1, 1.1)], color))
-	for side in [-1, 1]:
-		car.add_child(make_box(Vector3(0.34, 0.14, 0.05), Color.RED, Vector3(side * 0.68, 0.78, 2.24), true))
-		for z in [-1.4, 1.4]:
-			car.add_child(make_disc(0.33, 0.22, Color(0.02, 0.02, 0.02), Vector3(side * 0.85, 0.33, z), Vector3.BACK))
-			car.add_child(make_disc(0.2, 0.23, Color(0.5, 0.5, 0.52), Vector3(side * 0.85, 0.33, z), Vector3.BACK, 0.8, 0.4))
-	return car
-
-
-## A BMW M3 sedan, sized to fit the CAR hitbox.
-func make_bmw(paint: Color) -> Node3D:
-	var car := Node3D.new()
-	var body: Array[PackedVector3Array] = []
-	# Cross-sections from nose to tail: z, half width, shoulder height, top height.
-	for s in [
-		[-2.25, 0.74, 0.60, 0.68], [-2.05, 0.88, 0.67, 0.76], [-1.4, 0.95, 0.75, 0.87],
-		[-0.7, 0.91, 0.78, 0.95], [0.9, 0.91, 0.82, 0.97], [1.4, 0.95, 0.85, 1.0],
-		[2.1, 0.91, 0.86, 1.03], [2.25, 0.86, 0.80, 0.97],
-	]:
-		var w: float = s[1]
-		body.append(PackedVector3Array([
-			Vector3(-w * 0.94, 0.2, s[0]), Vector3(-w, 0.45, s[0]), Vector3(-w, s[2], s[0]), Vector3(-w + 0.1, s[3], s[0]),
-			Vector3(w - 0.1, s[3], s[0]), Vector3(w, s[2], s[0]), Vector3(w, 0.45, s[0]), Vector3(w * 0.94, 0.2, s[0])]))
-	car.add_child(make_hull(body, paint))
-	var glass := cabin_ring(0.92, 0.82, -0.9, 1.7)
-	var roof := cabin_ring(1.36, 0.62, -0.1, 0.95)
-	car.add_child(make_hull([glass, roof], Color(0.02, 0.025, 0.03), 0.0, 0.05))
-	car.add_child(make_hull([roof, cabin_ring(1.41, 0.56, 0.0, 0.85)], paint))
-
-	var black := Color(0.02, 0.02, 0.02)
-	car.add_child(make_box(Vector3(1.5, 0.22, 0.06), black, Vector3(0, 0.31, 2.25))) # diffuser
-	car.add_child(make_box(Vector3(1.4, 0.04, 0.14), black, Vector3(0, 1.04, 2.16))) # boot spoiler
-	car.add_child(make_box(Vector3(0.5, 0.13, 0.02), Color.WHITE, Vector3(0, 0.62, 2.26))) # plate
-	for side in [-1, 1]:
-		# L-shaped tail lights
-		car.add_child(make_box(Vector3(0.42, 0.06, 0.05), Color.RED, Vector3(side * 0.6, 0.74, 2.25), true))
-		car.add_child(make_box(Vector3(0.08, 0.16, 0.05), Color.RED, Vector3(side * 0.77, 0.79, 2.25), true))
-		for x in [0.42, 0.58]:
-			car.add_child(make_disc(0.055, 0.12, Color(0.7, 0.7, 0.72), Vector3(side * x, 0.3, 2.25), Vector3.RIGHT, 0.9, 0.25))
-		# Tall kidney grilles and headlights
-		car.add_child(make_box(Vector3(0.24, 0.34, 0.06), black, Vector3(side * 0.15, 0.47, -2.25)))
-		car.add_child(make_box(Vector3(0.32, 0.08, 0.06), Color.WHITE, Vector3(side * 0.54, 0.58, -2.23), true))
-		car.add_child(make_box(Vector3(0.16, 0.1, 0.2), black, Vector3(side * 0.87, 1.0, -0.55))) # mirror
-		for z in [-1.4, 1.4]:
-			car.add_child(make_disc(0.34, 0.24, black, Vector3(side * 0.84, 0.34, z), Vector3.BACK))
-			car.add_child(make_disc(0.23, 0.25, Color(0.6, 0.6, 0.63), Vector3(side * 0.84, 0.34, z), Vector3.BACK, 0.9, 0.3))
-	var badge := Label3D.new()
-	badge.name = "Badge"
-	badge.text = "M3"
-	badge.font_size = 64
-	badge.pixel_size = 0.0018
-	badge.visibility_range_end = 10.0 # labels do not bend with the road
-	badge.position = Vector3(0.5, 0.87, 2.262)
-	car.add_child(badge)
-	return car
-
-
-func cabin_ring(y: float, half_width: float, front: float, back: float) -> PackedVector3Array:
-	return PackedVector3Array([
-		Vector3(-half_width, y, front), Vector3(half_width, y, front), Vector3(half_width, y, back), Vector3(-half_width, y, back)])
-
-
-## Skins a solid over rings of matching points and caps both ends.
-func make_hull(rings: Array[PackedVector3Array], color: Color, metallic := 0.5, roughness := 0.3) -> MeshInstance3D:
-	var surface := SurfaceTool.new()
-	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
-	surface.set_smooth_group(-1) # flat shading
-	var count := rings[0].size()
-	for r in rings.size() - 1:
-		for i in count:
-			var j := (i + 1) % count
-			for v in [rings[r][i], rings[r][j], rings[r + 1][j], rings[r][i], rings[r + 1][j], rings[r + 1][i]]:
-				surface.add_vertex(v)
-	var last := rings[-1]
-	for i in range(1, count - 1):
-		for v in [rings[0][0], rings[0][i + 1], rings[0][i], last[0], last[i], last[i + 1]]:
-			surface.add_vertex(v)
-	surface.generate_normals()
-	var material := make_material(color, metallic, roughness)
-	material.set_shader_parameter("clearcoat", 1.0)
-	surface.set_material(material)
-	var hull := MeshInstance3D.new()
-	hull.mesh = surface.commit()
-	hull.extra_cull_margin = 500.0
-	return hull
-
-
-func make_disc(radius: float, width: float, color: Color, at: Vector3, turn_axis: Vector3, metallic := 0.0, roughness := 0.8) -> MeshInstance3D:
-	var disc := make_box(Vector3.ONE, color, at, false, metallic, roughness)
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = radius
-	mesh.bottom_radius = radius
-	mesh.height = width
-	mesh.material = disc.mesh.material
-	disc.mesh = mesh
-	disc.rotate(turn_axis, PI / 2)
-	return disc
 
 
 func make_box(size: Vector3, color: Color, at: Vector3, glow := false, metallic := 0.0, roughness := 0.8) -> MeshInstance3D:

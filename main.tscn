@@ -57,6 +57,15 @@ shadow_enabled = true
 directional_shadow_blend_splits = true
 directional_shadow_max_distance = 260.0
 
+[node name="Fill" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-32, -24, 0)
+light_color = Color(0.72, 0.78, 1, 1)
+light_energy = 0.45
+light_specular = 0.6
+light_volumetric_fog_energy = 0.0
+light_cull_mask = 4
+sky_mode = 1
+
 [node name="Camera" type="Camera3D" parent="."]
 position = Vector3(0, 2.6, 6.5)
 rotation_degrees = Vector3(-10, 0, 0)

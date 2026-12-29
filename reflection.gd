@@ -23,7 +23,7 @@ func _ready() -> void:
 	mirror.environment = env
 	view.add_child(mirror)
 	for node in get_parent().get_children():
-		if node is MeshInstance3D and node.mesh.material.shader == ROAD:
+		if node is MeshInstance3D and node.mesh is PlaneMesh and node.mesh.material.shader == ROAD:
 			road = node.mesh.material
 	road.set_shader_parameter("mirror", view.get_texture())
 
