@@ -19,6 +19,11 @@ const SEGMENT := 12.0
 ## The road's centreline is two sine waves added together: width and length in m.
 const CURVE_SIZE := Vector2(100, 12)
 const CURVE_LENGTH := Vector2(250, 110)
+## Mirrored in world.gdshaderinc, which explains them.
+const ROAD_PERIOD := 1200.0
+const BANK := 25.0
+const BUMP_SIZE := Vector3(0.05, 0.03, 0.015)
+const BUMP_WAVES := Vector3(37, 71, 113)
 ## How hard bends push the car outwards.
 const CURVE_PUSH := 0.25
 
@@ -61,8 +66,17 @@ var fingers := {}
 var touch_mode := false
 var player := make_bmw(Color(0.02, 0.2, 0.65))
 var scenery := Node3D.new()
+## Drawn in this order; each has update(game), called every frame.
+var effects: Array[Node3D] = [
+	preload("res://forest.gd").new(), preload("res://particles.gd").new(),
+	preload("res://reflection.gd").new(), preload("res://post.gd").new()]
+var sun_yaw: float
+## Steps taken down from full quality, and when to check the frame rate next, in ms.
+var quality_drops := 0
+var next_check := Time.get_ticks_msec() + 6000 # the first seconds stutter while shaders compile
 
 @onready var camera: Camera3D = $Camera
+@onready var sun: DirectionalLight3D = $Sun
 @onready var status: Label = $HUD/Net/Status
 @onready var address: LineEdit = $HUD/Net/Row/Address
 
@@ -76,7 +90,17 @@ func _ready() -> void:
 	RenderingServer.global_shader_parameter_set("road_size", CURVE_SIZE)
 	RenderingServer.global_shader_parameter_set("road_length", CURVE_LENGTH)
 	add_child(player)
+	sun_yaw = sun.rotation.y
+	if RenderingServer.get_current_rendering_method() == "gl_compatibility":
+		# This renderer has no volumetric light or bounce, so fake both with fill and haze.
+		var environment: Environment = $WorldEnvironment.environment
+		environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		environment.ambient_light_color = Color(0.62, 0.55, 0.62)
+		environment.ambient_light_energy = 0.55
+		environment.fog_density = 0.004
 	build_road()
+	for effect in effects:
+		add_child(effect)
 	for lane in LANE_SPEEDS.size():
 		for i in CARS_PER_LANE:
 			var look := hash(Vector2i(lane, i))
@@ -92,6 +116,9 @@ func _ready() -> void:
 	multiplayer.peer_disconnected.connect(remove_other)
 	if OS.has_feature("web"):
 		$HUD/Net.hide() # browsers have no UDP sockets and cannot reach the Spotify app
+		sun.directional_shadow_max_distance = 120.0
+		get_viewport().msaa_3d = Viewport.MSAA_2X
+		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	get_window().size_changed.connect(fit_screen)
 	fit_screen()
 	restart()
@@ -151,8 +178,30 @@ func _process(delta: float) -> void:
 			var touch := touch_input()
 			steer += touch.x
 			throttle = touch.y
+	check_frame_rate()
 	# Capped so a frame hitch cannot jump the player through a car.
 	step(minf(delta, 0.05), throttle, steer)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		next_check = Time.get_ticks_msec() + 3000 # frames stop while in the background
+
+
+## Trades picture quality for speed on slow machines, one step at a time.
+func check_frame_rate() -> void:
+	if Time.get_ticks_msec() < next_check or quality_drops == 3:
+		return
+	next_check = Time.get_ticks_msec() + 3000
+	if Engine.get_frames_per_second() < 45:
+		quality_drops += 1
+		match quality_drops:
+			1: get_viewport().scaling_3d_scale = 0.7
+			2: effects[2].mirror.cull_mask = 0 # puddles reflect only the sky
+			3:
+				get_viewport().scaling_3d_scale = 0.5
+				$WorldEnvironment.environment.volumetric_fog_enabled = false
+				$WorldEnvironment.environment.ssao_enabled = false
 
 
 func step(delta: float, throttle: float, steer: float) -> void:
@@ -163,6 +212,8 @@ func step(delta: float, throttle: float, steer: float) -> void:
 
 	scenery.position.z = fmod(distance, SEGMENT)
 	RenderingServer.global_shader_parameter_set("road_phase", road_phase())
+	RenderingServer.global_shader_parameter_set("road_s", fmod(distance, ROAD_PERIOD))
+	sun.rotation.y = sun_yaw + atan(heading())
 	for car in traffic:
 		move_traffic(car)
 	for id in others:
@@ -170,7 +221,14 @@ func step(delta: float, throttle: float, steer: float) -> void:
 	send_state(delta)
 
 	camera.position.x = lerpf(camera.position.x, player.position.x, 1.0 - exp(-8.0 * delta))
+	pin_badge(player, distance)
+	# Ride the road: lean with half the bank and feel the bumps from the seat.
+	var bank := -curvature() * BANK
+	camera.position.y = 2.6 + bank * camera.position.x + bump(distance) * 0.6
+	camera.rotation.z = atan(bank) / 2
 	camera.fov = remap(maxf(speed, MIN_SPEED), MIN_SPEED, TOP_SPEED, 65.0, 95.0)
+	for effect in effects:
+		effect.update(self)
 	$HUD/Speed.text = "%d km/h" % (speed * 3.6)
 	$HUD/Score.text = "%d   x%d\nBest %d" % [score, combo, best]
 	for id in others:
@@ -185,7 +243,7 @@ func drive(delta: float, throttle: float, steer: float) -> void:
 	speed = maxf(speed, MIN_SPEED)
 
 	side_speed = move_toward(side_speed, steer * MAX_SIDE_SPEED, SIDE_ACCEL * delta)
-	player.position.x += (side_speed - curvature() * speed * speed * CURVE_PUSH) * delta
+	player.position.x += (side_speed - curvature() * (speed * speed - 9.8 * BANK) * CURVE_PUSH) * delta
 	var limit := ROAD_HALF - CAR.x / 2
 	if absf(player.position.x) > limit:
 		player.position.x = clampf(player.position.x, -limit, limit)
@@ -210,6 +268,18 @@ func road_phase() -> Vector2:
 func curvature() -> float:
 	var phase := road_phase()
 	return -(CURVE_SIZE.x * sin(phase.x) / CURVE_LENGTH.x ** 2 + CURVE_SIZE.y * sin(phase.y) / CURVE_LENGTH.y ** 2)
+
+
+## Sideways slope of the centreline: how far the road has turned from straight.
+func heading() -> float:
+	var phase := road_phase()
+	return CURVE_SIZE.x * cos(phase.x) / CURVE_LENGTH.x + CURVE_SIZE.y * cos(phase.y) / CURVE_LENGTH.y
+
+
+## Height of the road's bumps at a distance along it.
+func bump(at: float) -> float:
+	var turn := fmod(at, ROAD_PERIOD) * TAU / ROAD_PERIOD
+	return BUMP_SIZE.x * sin(turn * BUMP_WAVES.x) + BUMP_SIZE.y * sin(turn * BUMP_WAVES.y) + BUMP_SIZE.z * sin(turn * BUMP_WAVES.z)
 
 
 ## Each lane is an endless row of numbered slots moving at the lane's speed.
@@ -337,7 +407,13 @@ func move_other(other: Dictionary, delta: float) -> void:
 	other.distance += other.speed * delta
 	other.node.position.x = lerpf(other.node.position.x, other.x, 1.0 - exp(-15.0 * delta))
 	other.node.position.z = distance - other.distance
+	pin_badge(other.node, other.distance)
 	other.node.rotation = Vector3(0, -other.side * 0.015, -other.side * 0.004)
+
+
+## Labels skip the road shader, so lift the badge by hand to where the car is drawn.
+func pin_badge(car: Node3D, at: float) -> void:
+	car.get_node("Badge").position.y = 0.87 + bump(at) - curvature() * BANK * car.position.x
 
 
 func remove_other(id: int) -> void:
@@ -347,30 +423,52 @@ func remove_other(id: int) -> void:
 
 
 func build_road() -> void:
-	add_child(make_box(Vector3(3000, 0.1, 1400), Color(0.16, 0.2, 0.14), Vector3(0, -0.15, 0)))
-	add_child(make_box(Vector3(ROAD_HALF * 2, 0.1, 1400), Color(0.13, 0.13, 0.15), Vector3(0, -0.05, 0)))
-	var lanes_half := LANE_SPEEDS.size() * LANE_WIDTH / 2
+	# Layer 2 is left out of the reflection camera, which looks up from below the road.
+	add_child(make_surface(preload("res://road.gdshader"), ROAD_HALF * 2, 16, 500))
+	add_child(make_surface(preload("res://ground.gdshader"), 1400.0, 180, 180))
 	for side in [-1, 1]:
-		add_child(make_box(Vector3(0.15, 0.02, 1400), Color.WHITE, Vector3(side * lanes_half, 0.01, 0)))
-		add_child(make_box(Vector3(0.2, 0.8, 1400), Color(0.55, 0.55, 0.6), Vector3(side * (ROAD_HALF + 0.1), 0.4, 0)))
+		add_child(make_box(Vector3(0.12, 0.35, 1400), Color(0.55, 0.55, 0.58), Vector3(side * (ROAD_HALF + 0.1), 0.65, 0), false, 0.9, 0.35))
 	add_child(scenery)
 	for i in 50:
 		var z := 24.0 - i * SEGMENT
-		for line in range(1, LANE_SPEEDS.size()):
-			scenery.add_child(make_box(Vector3(0.15, 0.02, 4), Color.WHITE, Vector3(line * LANE_WIDTH - lanes_half, 0.01, z)))
 		for side in [-1, 1]:
-			scenery.add_child(make_box(Vector3(0.15, 5, 0.15), Color(0.3, 0.3, 0.35), Vector3(side * (ROAD_HALF + 0.6), 2.5, z)))
+			scenery.add_child(make_box(Vector3(0.12, 0.9, 0.12), Color(0.3, 0.25, 0.2), Vector3(side * (ROAD_HALF + 0.25), 0.4, z)))
+
+
+func make_surface(shader: Shader, width: float, columns: int, rows: int) -> MeshInstance3D:
+	var mesh := PlaneMesh.new()
+	mesh.size = Vector2(width, 1400)
+	mesh.subdivide_width = columns
+	mesh.subdivide_depth = rows
+	mesh.material = ShaderMaterial.new()
+	mesh.material.shader = shader
+	var surface := MeshInstance3D.new()
+	surface.mesh = mesh
+	surface.extra_cull_margin = 500.0
+	surface.layers = 2
+	surface.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF # speckles itself in low sun
+	return surface
 
 
 func make_car(color: Color) -> Node3D:
 	var car := Node3D.new()
-	car.add_child(make_box(Vector3(CAR.x, 0.6, CAR.z), color, Vector3(0, 0.55, 0)))
-	car.add_child(make_box(Vector3(1.6, 0.5, 2.2), Color(0.05, 0.05, 0.08), Vector3(0, 1.05, 0.2)))
-	for x in [-0.65, 0.65]:
-		car.add_child(make_box(Vector3(0.4, 0.15, 0.05), Color.RED, Vector3(x, 0.65, CAR.z / 2), true))
-	for x in [-0.8, 0.8]:
+	var body: Array[PackedVector3Array] = []
+	# Cross-sections from nose to tail: z, half width, top height.
+	for s in [[-2.25, 0.8, 0.7], [-2.0, 0.93, 0.8], [-0.9, 0.95, 0.95], [1.7, 0.95, 1.0], [2.15, 0.92, 1.0], [2.25, 0.84, 0.92]]:
+		var w: float = s[1]
+		body.append(PackedVector3Array([
+			Vector3(-w * 0.95, 0.22, s[0]), Vector3(-w, 0.5, s[0]), Vector3(-w + 0.08, s[2], s[0]),
+			Vector3(w - 0.08, s[2], s[0]), Vector3(w, 0.5, s[0]), Vector3(w * 0.95, 0.22, s[0])]))
+	car.add_child(make_hull(body, color))
+	var glass := cabin_ring(0.93, 0.84, -1.0, 1.9)
+	var roof := cabin_ring(1.42, 0.66, -0.2, 1.2)
+	car.add_child(make_hull([glass, roof], Color(0.02, 0.025, 0.03), 0.0, 0.05))
+	car.add_child(make_hull([roof, cabin_ring(1.46, 0.6, -0.1, 1.1)], color))
+	for side in [-1, 1]:
+		car.add_child(make_box(Vector3(0.34, 0.14, 0.05), Color.RED, Vector3(side * 0.68, 0.78, 2.24), true))
 		for z in [-1.4, 1.4]:
-			car.add_child(make_box(Vector3(0.25, 0.6, 0.6), Color.BLACK, Vector3(x, 0.3, z)))
+			car.add_child(make_disc(0.33, 0.22, Color(0.02, 0.02, 0.02), Vector3(side * 0.85, 0.33, z), Vector3.BACK))
+			car.add_child(make_disc(0.2, 0.23, Color(0.5, 0.5, 0.52), Vector3(side * 0.85, 0.33, z), Vector3.BACK, 0.8, 0.4))
 	return car
 
 
@@ -391,7 +489,7 @@ func make_bmw(paint: Color) -> Node3D:
 	car.add_child(make_hull(body, paint))
 	var glass := cabin_ring(0.92, 0.82, -0.9, 1.7)
 	var roof := cabin_ring(1.36, 0.62, -0.1, 0.95)
-	car.add_child(make_hull([glass, roof], Color(0.03, 0.03, 0.05)))
+	car.add_child(make_hull([glass, roof], Color(0.02, 0.025, 0.03), 0.0, 0.05))
 	car.add_child(make_hull([roof, cabin_ring(1.41, 0.56, 0.0, 0.85)], paint))
 
 	var black := Color(0.02, 0.02, 0.02)
@@ -403,15 +501,16 @@ func make_bmw(paint: Color) -> Node3D:
 		car.add_child(make_box(Vector3(0.42, 0.06, 0.05), Color.RED, Vector3(side * 0.6, 0.74, 2.25), true))
 		car.add_child(make_box(Vector3(0.08, 0.16, 0.05), Color.RED, Vector3(side * 0.77, 0.79, 2.25), true))
 		for x in [0.42, 0.58]:
-			car.add_child(make_disc(0.055, 0.12, Color(0.7, 0.7, 0.72), Vector3(side * x, 0.3, 2.25), Vector3.RIGHT))
+			car.add_child(make_disc(0.055, 0.12, Color(0.7, 0.7, 0.72), Vector3(side * x, 0.3, 2.25), Vector3.RIGHT, 0.9, 0.25))
 		# Tall kidney grilles and headlights
 		car.add_child(make_box(Vector3(0.24, 0.34, 0.06), black, Vector3(side * 0.15, 0.47, -2.25)))
 		car.add_child(make_box(Vector3(0.32, 0.08, 0.06), Color.WHITE, Vector3(side * 0.54, 0.58, -2.23), true))
 		car.add_child(make_box(Vector3(0.16, 0.1, 0.2), black, Vector3(side * 0.87, 1.0, -0.55))) # mirror
 		for z in [-1.4, 1.4]:
 			car.add_child(make_disc(0.34, 0.24, black, Vector3(side * 0.84, 0.34, z), Vector3.BACK))
-			car.add_child(make_disc(0.23, 0.25, Color(0.6, 0.6, 0.63), Vector3(side * 0.84, 0.34, z), Vector3.BACK))
+			car.add_child(make_disc(0.23, 0.25, Color(0.6, 0.6, 0.63), Vector3(side * 0.84, 0.34, z), Vector3.BACK, 0.9, 0.3))
 	var badge := Label3D.new()
+	badge.name = "Badge"
 	badge.text = "M3"
 	badge.font_size = 64
 	badge.pixel_size = 0.0018
@@ -427,7 +526,7 @@ func cabin_ring(y: float, half_width: float, front: float, back: float) -> Packe
 
 
 ## Skins a solid over rings of matching points and caps both ends.
-func make_hull(rings: Array[PackedVector3Array], color: Color) -> MeshInstance3D:
+func make_hull(rings: Array[PackedVector3Array], color: Color, metallic := 0.5, roughness := 0.3) -> MeshInstance3D:
 	var surface := SurfaceTool.new()
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_smooth_group(-1) # flat shading
@@ -442,9 +541,8 @@ func make_hull(rings: Array[PackedVector3Array], color: Color) -> MeshInstance3D
 		for v in [rings[0][0], rings[0][i + 1], rings[0][i], last[0], last[i], last[i + 1]]:
 			surface.add_vertex(v)
 	surface.generate_normals()
-	var material := make_material(color)
-	material.set_shader_parameter("metallic", 0.4)
-	material.set_shader_parameter("roughness", 0.3)
+	var material := make_material(color, metallic, roughness)
+	material.set_shader_parameter("clearcoat", 1.0)
 	surface.set_material(material)
 	var hull := MeshInstance3D.new()
 	hull.mesh = surface.commit()
@@ -452,8 +550,8 @@ func make_hull(rings: Array[PackedVector3Array], color: Color) -> MeshInstance3D
 	return hull
 
 
-func make_disc(radius: float, width: float, color: Color, at: Vector3, turn_axis: Vector3) -> MeshInstance3D:
-	var disc := make_box(Vector3.ONE, color, at)
+func make_disc(radius: float, width: float, color: Color, at: Vector3, turn_axis: Vector3, metallic := 0.0, roughness := 0.8) -> MeshInstance3D:
+	var disc := make_box(Vector3.ONE, color, at, false, metallic, roughness)
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = radius
 	mesh.bottom_radius = radius
@@ -464,13 +562,13 @@ func make_disc(radius: float, width: float, color: Color, at: Vector3, turn_axis
 	return disc
 
 
-func make_box(size: Vector3, color: Color, at: Vector3, glow := false) -> MeshInstance3D:
+func make_box(size: Vector3, color: Color, at: Vector3, glow := false, metallic := 0.0, roughness := 0.8) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	if size.z > 100.0:
 		mesh.subdivide_depth = 200 # enough points to bend smoothly
-	mesh.material = make_material(color)
-	mesh.material.set_shader_parameter("glow", float(glow))
+	mesh.material = make_material(color, metallic, roughness)
+	mesh.material.set_shader_parameter("glow", 1.2 if glow else 0.0)
 	var box := MeshInstance3D.new()
 	box.mesh = mesh
 	box.position = at
@@ -478,8 +576,10 @@ func make_box(size: Vector3, color: Color, at: Vector3, glow := false) -> MeshIn
 	return box
 
 
-func make_material(color: Color) -> ShaderMaterial:
+func make_material(color: Color, metallic := 0.0, roughness := 0.8) -> ShaderMaterial:
 	var material := ShaderMaterial.new()
 	material.shader = BEND
 	material.set_shader_parameter("albedo", color)
+	material.set_shader_parameter("metallic", metallic)
+	material.set_shader_parameter("roughness", roughness)
 	return material

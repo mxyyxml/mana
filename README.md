@@ -20,6 +20,12 @@ Open the Spotify desktop app, then press M to play or pause and N for the next t
 
 On a touch screen the car accelerates by itself: hold the left or right half to steer, both to brake.
 
+## Graphics
+
+The desktop game uses Godot's Forward+ renderer. Browsers get the Compatibility renderer, where baked shading, backlit needles and haze stand in for ambient occlusion, subsurface scattering and volumetric light. If the frame rate stays under 45 the game lowers its own quality.
+
+`world.gdshaderinc` holds the shape of the road and hills for every shader. Its constants are mirrored at the top of `main.gd`; change both.
+
 ## Changing things
 
 The numbers that set the feel (speed, grip, traffic, scoring) are at the top of `main.gd`.

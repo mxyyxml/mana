@@ -102,6 +102,16 @@ func _initialize() -> void:
 	game.drive(0.1, 0.0, 0.0)
 	check(game.curvature() < 0.0 and game.player.position.x > 0.0, "a left bend pushes the car right")
 
+	var worst := 0.0
+	for at in range(0, 5000, 50):
+		game.distance = at - 0.5
+		var before: float = game.heading()
+		game.distance = at + 0.5
+		var turned: float = game.heading() - before
+		game.distance = at
+		worst = maxf(worst, absf(turned - game.curvature()))
+	check(worst < 1e-5, "curvature is the rate the heading turns")
+
 	game.fingers = {0: 10.0}
 	check(game.touch_input() == Vector2(-1, 1), "a finger on the left steers left at full throttle")
 	game.fingers = {0: 10.0, 1: 1e4}
