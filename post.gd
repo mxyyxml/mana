@@ -1,7 +1,7 @@
 extends Node3D
 ## Motion blur and colour grade, drawn over the 3D view and under the HUD.
 
-const SHUTTER := 1.0 / 90
+const SHUTTER := 1.0 / 200
 
 var material := ShaderMaterial.new()
 

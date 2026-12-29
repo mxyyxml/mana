@@ -24,8 +24,10 @@ vec2 screen_velocity(vec2 at) {
 	if (ray.y < 0.0) {
 		reach = min(reach, eye.y / -ray.y);
 	}
+	// Trees and sky are there to be seen; the road carries the speed.
+	float moved = travel * mix(1.0, 0.4, smoothstep(0.0, 0.12, ray.y));
 	// Looking back in time moves points away from the camera, so taps never leave the screen.
-	vec3 before = (ray * reach - vec3(0.0, 0.0, travel)) * view;
+	vec3 before = (ray * reach - vec3(0.0, 0.0, moved)) * view;
 	return vec2(before.x, -before.y) / (-before.z * view_size) * 0.5 + 0.5 - at;
 }
 

@@ -1,10 +1,12 @@
 extends Node3D
-## Dust off the player's rear wheels, and pollen drifting in the evening light.
+## Dust off the verge, sparks off the barrier, smoke off a wreck, and pollen in the evening light.
 
 const POLLEN_SPEED := 30.0
 
 var dust: Array[GPUParticles3D] = []
 var pollen: GPUParticles3D
+var sparks: GPUParticles3D
+var smoke: GPUParticles3D
 
 
 func _ready() -> void:
@@ -19,6 +21,26 @@ func _ready() -> void:
 		motion.scale_curve = grow_curve()
 		wheel.position = Vector3(side * 0.84, 0.12, 1.75)
 		dust.append(wheel)
+
+	sparks = make_particles(90, 0.5, 0.06, Color(6.0, 2.6, 0.7, 1.0))
+	var fly: ParticleProcessMaterial = sparks.process_material
+	fly.emission_box_extents = Vector3(0.1, 0.2, 1.6)
+	fly.direction = Vector3(0, 0.45, 1)
+	fly.spread = 40.0
+	fly.gravity = Vector3(0, -9.8, 0)
+	fly.initial_velocity_min = 3.0
+	fly.initial_velocity_max = 14.0
+	sparks.emitting = false
+
+	smoke = make_particles(40, 1.8, 1.6, Color(0.5, 0.45, 0.42, 0.22))
+	var rise: ParticleProcessMaterial = smoke.process_material
+	rise.emission_box_extents = Vector3(0.6, 0.1, 0.3)
+	rise.direction = Vector3.UP
+	rise.spread = 25.0
+	rise.initial_velocity_min = 0.8
+	rise.initial_velocity_max = 2.2
+	rise.scale_curve = grow_curve()
+	smoke.emitting = false
 
 	pollen = make_particles(300, 2.4, 0.09, Color(1.6, 1.15, 0.55, 0.9))
 	pollen.preprocess = pollen.lifetime
@@ -37,7 +59,11 @@ func update(game: Node3D) -> void:
 	position.y = game.bump(game.distance) - game.curvature() * game.BANK * game.player.position.x
 	for i in dust.size():
 		dust[i].position.x = game.player.position.x + (i * 2 - 1) * 0.84
-		dust[i].amount_ratio = clampf(remap(game.speed, 30.0, 75.0, 0.0, 1.0), 0.0, 1.0)
+		dust[i].amount_ratio = clampf(game.speed / 60.0, 0.0, 1.0) if game.on_shoulder() and not game.crashed else 0.0
+	sparks.emitting = game.scraping != 0 or (game.crashed and game.crash_time < 0.5)
+	sparks.position = game.player.position + Vector3(0.95 * game.scraping, 0.6, 0)
+	smoke.emitting = game.crashed and game.crash_time > 0.2
+	smoke.position = game.player.position + game.player.basis * Vector3(0, 0.9, -1.7)
 
 
 func make_particles(amount: int, lifetime: float, size: float, color: Color) -> GPUParticles3D:

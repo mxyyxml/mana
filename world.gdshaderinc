@@ -9,8 +9,8 @@ global uniform float road_s; // metres driven, wrapped to ROAD_PERIOD
 
 const float ROAD_PERIOD = 1200.0; // everything procedural repeats after this many metres
 const float ROAD_HALF = 10.2;
-const float LANE_WIDTH = 3.6;
-const float LANES_HALF = 7.2;
+const float LANE_WIDTH = 4.2;
+const float LANES_HALF = 8.4;
 const float BANK = 25.0;
 const vec3 BUMP_SIZE = vec3(0.05, 0.03, 0.015);
 const vec3 BUMP_WAVES = vec3(37.0, 71.0, 113.0); // whole waves per ROAD_PERIOD

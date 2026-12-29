@@ -4,22 +4,15 @@ extends Node3D
 ## Everything is simulated on a straight road; bend.gdshader draws the curves.
 
 const Cars := preload("res://cars.gd")
+const Traffic := preload("res://traffic.gd")
 const CAR := Vector3(1.9, 1.44, 4.5)
-const LANE_WIDTH := 3.6
-## Traffic speed per lane in m/s, left to right. One speed per lane means
-## traffic never runs into itself.
-const LANE_SPEEDS := [26.0, 24.0, 21.0, 18.0]
-## The shoulders are wider than a car, so there is always a way through.
+## The player's car is judged a little slimmer than it looks, so a scrape is a pass.
+const HIT_WIDTH := 1.75
+## Wide enough to fit between two cars. Also in world.gdshaderinc.
+const LANE_WIDTH := 4.2
+const LANES_HALF := 8.4
 const ROAD_HALF := 10.2
-const CARS_PER_LANE := 11
-## Metres between traffic in a lane, and how far each car strays from that.
-const SPACING := 50.0
-const STRAY := 10.0
 const SEGMENT := 12.0
-## What people really buy: mostly white, silver, grey and black.
-const TRAFFIC_PAINTS: Array[Color] = [
-	Color(0.8, 0.8, 0.78), Color(0.8, 0.8, 0.78), Color(0.45, 0.46, 0.48), Color(0.45, 0.46, 0.48), Color(0.15, 0.16, 0.17),
-	Color(0.02, 0.02, 0.025), Color(0.02, 0.02, 0.025), Color(0.4, 0.02, 0.02), Color(0.03, 0.08, 0.22), Color(0.3, 0.27, 0.2)]
 
 ## The road's centreline is two sine waves added together: width and length in m.
 const CURVE_SIZE := Vector2(100, 12)
@@ -30,19 +23,35 @@ const BANK := 25.0
 const BUMP_SIZE := Vector3(0.05, 0.03, 0.015)
 const BUMP_WAVES := Vector3(37, 71, 113)
 ## How hard bends push the car outwards.
-const CURVE_PUSH := 0.25
+const CURVE_PUSH := 0.12
 
 ## Faster than all traffic, so nothing can rear-end the player.
 const MIN_SPEED := 28.0
+const START_SPEED := 40.0
 const TOP_SPEED := 90.0
 const ACCEL := 16.0
 const BRAKE := 30.0
-const MAX_SIDE_SPEED := 13.0
-const SIDE_ACCEL := 45.0
+## Fastest sideways, at low and at top speed, and seconds to wind the wheel on.
+const SIDE_SPEED_SLOW := 12.0
+const SIDE_SPEED_FAST := 8.0
+const STEER_TIME := 0.22
 
-const CLOSE_GAP := 1.2
+## How close a pass is, in metres between bodywork, what to call it, and what it pays.
+const PASSES := [[0.2, "Insane", 300], [0.5, "Close call", 200], [1.2, "Near miss", 100]]
+## Passing cars on both sides this many seconds apart is threading them, and pays double.
+const THREAD_TIME := 0.45
+const MAX_COMBO := 20
+## Seconds a combo lasts without a pass, at x2 and at the most.
 const COMBO_TIME := 4.0
-const MAX_COMBO := 10
+const COMBO_TIME_HARD := 2.2
+## Traffic fills in over this many metres of a run.
+const BUILD_UP := 7000.0
+
+## BMW colours, and the best score that unlocks each.
+const PAINTS := [
+	["Portimao Blue", Color(0.04, 0.19, 0.42), 0], ["Alpine White", Color(0.82, 0.83, 0.82), 10000],
+	["Toronto Red", Color(0.6, 0.02, 0.04), 40000], ["Isle of Man Green", Color(0.02, 0.27, 0.14), 100000],
+	["Black Sapphire", Color(0.03, 0.035, 0.05), 250000], ["São Paulo Yellow", Color(0.85, 0.75, 0.03), 500000]]
 
 const PORT := 7777
 const MAX_PLAYERS := 32
@@ -54,27 +63,48 @@ var speed: float
 var side_speed: float
 var score: int
 var best := 0
+var paint := 0
+var save_path := "user://save.cfg"
 var combo: int
 var combo_left: float
 var crashed: bool
+var crash_time := 0.0
+var wreck_side := 1.0
+## This run, for the results card.
+var top_speed := 0.0
+var top_combo := 1
+var passes := 0
+var started_at := 0.0
+## The wheel, eased towards what the player asks for; the throttle, for the engine's sound.
+var wheel := 0.0
+var throttle := 0.0
+## Which barrier the car is grinding along: -1, 0 or 1.
+var scraping := 0
+## Seconds since the last close pass on the left and on the right.
+var last_pass := {-1: 99.0, 1: 99.0}
+var shake := 0.0
 ## Metres driven along the road, and seconds since it opened. Traffic is worked
 ## out from these alone, so players who share a clock see the same traffic.
 var distance := 0.0
 var clock := 0.0
-var traffic: Array[Dictionary] = []
+var traffic := Traffic.new()
 ## Other players by peer id.
 var others := {}
 var synced := false
 var send_left := 0.0
-## Fingers on the screen by index. The first touch switches to automatic throttle.
+## Fingers on the screen by index: where each started (it trails along) and where it is.
+## The first touch switches to automatic throttle.
 var fingers := {}
 var touch_mode := false
-var player := Cars.make(Cars.BMW, Color(0.02, 0.22, 0.75))
+var portrait := false
+var player := Cars.make(Cars.BMW, PAINTS[0][1])
 var scenery := Node3D.new()
+var sound := preload("res://sound.gd").new()
+var reflection := preload("res://reflection.gd").new()
 ## Drawn in this order; each has update(game), called every frame.
 var effects: Array[Node3D] = [
-	preload("res://forest.gd").new(), preload("res://particles.gd").new(),
-	preload("res://reflection.gd").new(), preload("res://post.gd").new()]
+	preload("res://forest.gd").new(), preload("res://roadside.gd").new(), preload("res://particles.gd").new(),
+	reflection, sound, preload("res://post.gd").new()]
 var sun_yaw: float
 ## Steps taken down from full quality, and when to check the frame rate next, in ms.
 var quality_drops := 0
@@ -82,8 +112,9 @@ var next_check := Time.get_ticks_msec() + 6000 # the first seconds stutter while
 
 @onready var camera: Camera3D = $Camera
 @onready var sun: DirectionalLight3D = $Sun
-@onready var status: Label = $HUD/Net/Status
-@onready var address: LineEdit = $HUD/Net/Row/Address
+@onready var hud := $HUD
+@onready var status: Label = $HUD/Menu/Panel/Rows/Net/Status
+@onready var address: LineEdit = $HUD/Menu/Panel/Rows/Net/Row/Address
 
 
 func _ready() -> void:
@@ -106,90 +137,141 @@ func _ready() -> void:
 	build_road()
 	for effect in effects:
 		add_child(effect)
-	for lane in LANE_SPEEDS.size():
-		for i in CARS_PER_LANE:
-			var look := hash(Vector2i(lane, i))
-			# Trucks and vans keep to the slow side.
-			var kinds: Array = [Cars.SEDAN, Cars.SEDAN, Cars.SUV] if lane < 2 else [Cars.SEDAN, Cars.SUV, Cars.VAN, Cars.TRUCK]
-			var kind: int = kinds[(i + lane) % kinds.size()]
-			var paint: Color = Color(0.75, 0.75, 0.73) if kind == Cars.TRUCK else TRAFFIC_PAINTS[look % TRAFFIC_PAINTS.size()]
-			var node := Cars.make(kind, paint)
-			add_child(node)
-			traffic.append({"node": node, "size": Cars.SPECS[kind].size, "lane": lane, "index": i, "slot": 0, "gap": INF})
+	add_child(traffic)
 	add_child(preload("res://radio.gd").new())
-	$HUD/Net/Row/Host.pressed.connect(host)
-	$HUD/Net/Row/Join.pressed.connect(func(): join(address.text))
+	address.get_node("../Host").pressed.connect(host)
+	address.get_node("../Join").pressed.connect(func(): join(address.text))
 	address.text_submitted.connect(join)
 	multiplayer.connection_failed.connect(leave.bind("Could not reach that host"))
 	multiplayer.server_disconnected.connect(leave.bind("The host left"))
 	multiplayer.peer_disconnected.connect(remove_other)
 	if OS.has_feature("web"):
-		$HUD/Net.hide() # browsers have no UDP sockets and cannot reach the Spotify app
+		status.get_parent().hide() # browsers have no UDP sockets and cannot reach the Spotify app
 		sun.directional_shadow_max_distance = 120.0
 		get_viewport().msaa_3d = Viewport.MSAA_2X
 		sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	get_window().size_changed.connect(fit_screen)
 	fit_screen()
+	load_save()
 	restart()
 
 
 func restart() -> void:
-	speed = MIN_SPEED
+	speed = START_SPEED
 	side_speed = 0.0
+	wheel = 0.0
 	score = 0
 	combo = 1
 	combo_left = 0.0
 	crashed = false
-	# The shoulder is always clear of traffic. Rejoin whoever is furthest ahead.
-	player.position = Vector3(ROAD_HALF - CAR.x / 2 - 0.3, 0, 0)
+	crash_time = 0.0
+	top_speed = 0.0
+	top_combo = 1
+	passes = 0
+	scraping = 0
+	shake = 0.0
+	last_pass = {-1: 99.0, 1: 99.0}
+	fingers.clear()
+	# Traffic keeps off the shoulder. Rejoin whoever is furthest ahead.
+	player.position = Vector3(ROAD_HALF - CAR.x / 2 - 0.1, 0, 0)
 	player.rotation = Vector3.ZERO
 	for id in others:
 		distance = maxf(distance, others[id].distance)
-	for car in traffic:
+	for car in traffic.cars:
 		car.gap = INF
-	$HUD/Message.text = "Cut close to traffic to score\nWASD, arrows, gamepad or touch"
+	# Start just past any breakdown there.
+	var near := roundi(distance / Traffic.SPACING[Traffic.LANES])
+	for slot in [near - 1, near, near + 1]:
+		var ahead := Traffic.along(Traffic.LANES, slot, clock) - distance
+		if ahead > -8.0 and ahead < 250.0:
+			distance += ahead + 8.0
+	started_at = distance
+
+
+## Only once the results have had time to be read, so a panicked tap does not skip them.
+func try_restart() -> void:
+	if crashed and crash_time > 1.3:
+		restart()
+
+
+func load_save() -> void:
+	var file := ConfigFile.new()
+	if file.load(save_path) == OK:
+		best = file.get_value("save", "best", 0)
+		paint = clampi(file.get_value("save", "paint", 0), 0, PAINTS.size() - 1)
+	choose_paint(0)
+
+
+## Steps through the paints that have been unlocked.
+func choose_paint(step_by: int) -> void:
+	var unlocked := PAINTS.filter(func(entry): return entry[2] <= best).size()
+	paint = posmod(paint + step_by, unlocked)
+	player.material_override.set_shader_parameter("paint", PAINTS[paint][1])
+	hud.show_paint()
+	save()
+
+
+func save() -> void:
+	var file := ConfigFile.new()
+	file.set_value("save", "best", best)
+	file.set_value("save", "paint", paint)
+	file.save(save_path)
 
 
 func fit_screen() -> void:
-	var portrait := get_window().size.y > get_window().size.x
+	portrait = get_window().size.y > get_window().size.x
 	get_window().content_scale_size = Vector2i(720, 1280) if portrait else Vector2i(1280, 720)
-	camera.keep_aspect = Camera3D.KEEP_WIDTH if portrait else Camera3D.KEEP_HEIGHT
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		touch_mode = true
 		if event.pressed:
-			fingers[event.index] = event.position.x
-			if crashed:
-				restart()
+			try_restart()
+			fingers[event.index] = Vector2(event.position.x, event.position.x)
 		else:
 			fingers.erase(event.index)
+	elif event is InputEventScreenDrag and event.index in fingers:
+		fingers[event.index].y = event.position.x
+	elif event.is_action_pressed("ui_cancel"):
+		hud.toggle_menu()
 
 
-## Left half steers left, right half steers right, both at once brakes.
+## Sliding a thumb turns the wheel, and a second finger brakes. x is steering, y throttle.
 func touch_input() -> Vector2:
-	var middle := get_viewport().get_visible_rect().size.x / 2
-	var left := fingers.values().any(func(x): return x < middle)
-	var right := fingers.values().any(func(x): return x >= middle)
-	return Vector2(float(right) - float(left), -1.0 if left and right else 1.0)
+	if fingers.is_empty():
+		return Vector2(0, 1)
+	var full := get_viewport().get_visible_rect().size.x * (0.16 if portrait else 0.08) # full lock
+	var thumb: int = fingers.keys()[0]
+	var from: float = fingers[thumb].x
+	var at: float = fingers[thumb].y
+	# The start point trails along, so steering back answers at once.
+	fingers[thumb].x = clampf(from, at - full, at + full)
+	return Vector2(clampf((at - from) / full, -1.0, 1.0), -1.0 if fingers.size() > 1 else 1.0)
 
 
 func _process(delta: float) -> void:
-	var throttle := 0.0
-	var steer := 0.0
-	if not address.has_focus():
-		if crashed and Input.is_action_just_pressed("ui_accept"):
-			restart()
-		throttle = Input.get_axis("ui_down", "ui_up")
-		steer = Input.get_axis("ui_left", "ui_right")
-		if touch_mode:
-			var touch := touch_input()
-			steer += touch.x
-			throttle = touch.y
 	check_frame_rate()
 	# Capped so a frame hitch cannot jump the player through a car.
-	step(minf(delta, 0.05), throttle, steer)
+	delta = minf(delta, 0.05)
+	if hud.menu.visible:
+		if multiplayer.get_peers().is_empty():
+			sound.hush()
+			return
+		step(delta, 0.0, 0.0) # friends do not wait
+		return
+	if Input.is_action_just_pressed("ui_accept"):
+		try_restart()
+	var gas := Input.get_axis("ui_down", "ui_up")
+	var steer := Input.get_axis("ui_left", "ui_right")
+	if touch_mode:
+		var touch := touch_input()
+		steer += touch.x
+		gas = touch.y
+	# The moment of impact plays slowly, except with friends, who share the clock.
+	if crashed and crash_time < 0.12 and multiplayer.get_peers().is_empty():
+		delta *= 0.25
+	step(delta, gas, clampf(steer, -1.0, 1.0))
 
 
 func _notification(what: int) -> void:
@@ -206,66 +288,121 @@ func check_frame_rate() -> void:
 		quality_drops += 1
 		match quality_drops:
 			1: get_viewport().scaling_3d_scale = 0.7
-			2: effects[2].mirror.cull_mask = 0 # puddles reflect only the sky
+			2: reflection.mirror.cull_mask = 0 # puddles reflect only the sky
 			3:
 				get_viewport().scaling_3d_scale = 0.5
 				$WorldEnvironment.environment.volumetric_fog_enabled = false
 				$WorldEnvironment.environment.ssao_enabled = false
 
 
-func step(delta: float, throttle: float, steer: float) -> void:
+func step(delta: float, gas: float, steer: float) -> void:
 	clock += delta
-	if not crashed:
-		drive(delta, throttle, steer)
+	throttle = gas
+	if crashed:
+		tumble(delta)
+	else:
+		drive(delta, gas, steer)
 	distance += speed * delta
 
 	scenery.position.z = fmod(distance, SEGMENT)
 	RenderingServer.global_shader_parameter_set("road_phase", road_phase())
 	RenderingServer.global_shader_parameter_set("road_s", fmod(distance, ROAD_PERIOD))
 	sun.rotation.y = sun_yaw + atan(heading())
-	for car in traffic:
-		move_traffic(car)
+	# Friends must agree on who is on the road, so there it stays the same throughout.
+	traffic.empty = 15 if synced else roundi(lerpf(45.0, 0.0, clampf((distance - started_at) / BUILD_UP, 0.0, 1.0)))
+	traffic.update(self, delta)
 	for id in others:
 		move_other(others[id], delta)
 	send_state(delta)
-
-	camera.position.x = lerpf(camera.position.x, player.position.x, 1.0 - exp(-8.0 * delta))
-	roll(player, distance, speed, throttle < 0.0)
-	# Ride the road: lean with half the bank and feel the bumps from the seat.
-	var bank := -curvature() * BANK
-	camera.position.y = 2.6 + bank * camera.position.x + bump(distance) * 0.6
-	camera.rotation.z = atan(bank) / 2
-	camera.fov = remap(maxf(speed, MIN_SPEED), MIN_SPEED, TOP_SPEED, 65.0, 95.0)
+	roll(player, distance, speed, gas < 0.0 or crashed)
+	aim_camera(delta)
 	for effect in effects:
 		effect.update(self)
-	$HUD/Speed.text = "%d km/h" % (speed * 3.6)
-	$HUD/Score.text = "%d   x%d\nBest %d" % [score, combo, best]
-	for id in others:
-		$HUD/Score.text += "\n%s  %d" % [others[id].tag.text, others[id].score]
+	hud.update(delta)
 
 
-func drive(delta: float, throttle: float, steer: float) -> void:
-	if throttle < 0.0:
-		speed += throttle * BRAKE * delta
+## Rides the road: leans with half the bank and feels the bumps from the seat.
+func aim_camera(delta: float) -> void:
+	var fast := clampf((speed - MIN_SPEED) / (TOP_SPEED - MIN_SPEED), 0.0, 1.0)
+	var bank := -curvature() * BANK
+	camera.position.x = lerpf(camera.position.x, player.position.x, 1.0 - exp(-9.0 * delta))
+	camera.position.y = (3.1 if portrait else 2.6) + bank * camera.position.x + bump(distance) * 0.6
+	camera.position.z = 8.0 if portrait else 6.5
+	camera.rotation.x = deg_to_rad(-5.0 if portrait else -10.0)
+	camera.rotation.z = atan(bank) / 2 - side_speed * 0.003
+	camera.fov = lerpf(68.0, 84.0, fast) if portrait else lerpf(65.0, 95.0, fast)
+	shake = move_toward(shake, 0.0, delta * 1.8)
+	camera.h_offset = randf_range(-1, 1) * 0.22 * shake * shake
+	camera.v_offset = randf_range(-1, 1) * 0.22 * shake * shake
+
+
+func drive(delta: float, gas: float, steer: float) -> void:
+	if gas < 0.0:
+		speed += gas * BRAKE * delta
 	else:
-		speed += (throttle * ACCEL * (1.0 - speed / TOP_SPEED) - 1.0) * delta
+		speed += (gas * ACCEL * (1.0 - speed / TOP_SPEED) - 1.0) * delta
 	speed = maxf(speed, MIN_SPEED)
+	top_speed = maxf(top_speed, speed)
 
-	side_speed = move_toward(side_speed, steer * MAX_SIDE_SPEED, SIDE_ACCEL * delta)
+	wheel = move_toward(wheel, steer, delta / STEER_TIME)
+	var most := remap(speed, MIN_SPEED, TOP_SPEED, SIDE_SPEED_SLOW, SIDE_SPEED_FAST)
+	# Gentle near the centre, so a quick tap is a nudge.
+	var turn := wheel * (0.5 + 0.5 * absf(wheel))
+	side_speed = lerpf(side_speed, turn * most, 1.0 - exp(-16.0 * delta))
 	player.position.x += (side_speed - curvature() * (speed * speed - 9.8 * BANK) * CURVE_PUSH) * delta
 	var limit := ROAD_HALF - CAR.x / 2
+	var was_scraping := scraping
+	scraping = 0
 	if absf(player.position.x) > limit:
-		player.position.x = clampf(player.position.x, -limit, limit)
+		scraping = int(signf(player.position.x))
+		player.position.x = limit * scraping
 		side_speed = 0.0
 		speed = maxf(speed - BRAKE * delta, MIN_SPEED)
-		combo = 1
-	player.rotation = Vector3(0, -side_speed * 0.015, -side_speed * 0.004)
+		if was_scraping == 0:
+			shake = maxf(shake, 0.5)
+			sound.scrape()
+		lose_combo()
+	player.rotation = Vector3(0, -side_speed * 0.014, -side_speed * 0.006)
 
+	for side in last_pass:
+		last_pass[side] += delta
 	combo_left -= delta
 	if combo_left <= 0.0:
-		combo = 1
-		if speed > MIN_SPEED:
-			$HUD/Message.text = ""
+		lose_combo()
+
+
+func on_shoulder() -> bool:
+	return absf(player.position.x) > LANES_HALF - 0.2
+
+
+func speed_bonus() -> float:
+	return clampf(speed / MIN_SPEED, 1.0, 3.2)
+
+
+func combo_time() -> float:
+	return remap(combo, 1, MAX_COMBO, COMBO_TIME, COMBO_TIME_HARD)
+
+
+func lose_combo() -> void:
+	if combo > 2:
+		hud.call_out("Combo lost", "", hud.RED)
+		sound.combo_lost()
+	combo = 1
+
+
+## Spins the wreck out of the lanes and onto the nearest shoulder.
+func tumble(delta: float) -> void:
+	crash_time += delta
+	speed = move_toward(speed, 0.0, 15.0 * delta)
+	var settled := 1.0 - exp(-2.0 * crash_time)
+	player.position.x = lerpf(player.position.x, wreck_side * 8.95, 1.0 - exp(-2.2 * delta))
+	player.position.y = 0.35 * absf(sin(crash_time * 7.0)) * exp(-2.6 * crash_time)
+	player.rotation = Vector3(
+		0.05 * sin(crash_time * 11.0) * exp(-2.0 * crash_time), -wreck_side * (TAU + 0.2) * settled,
+		0.16 * sin(crash_time * 13.0) * exp(-2.0 * crash_time))
+	# Side on, it needs more of the road.
+	var limit := ROAD_HALF - absf(cos(player.rotation.y)) * CAR.x / 2 - absf(sin(player.rotation.y)) * CAR.z / 2
+	player.position.x = clampf(player.position.x, -limit, limit)
 
 
 ## Wrapped to one turn so the shader keeps its precision on long drives.
@@ -291,46 +428,49 @@ func bump(at: float) -> float:
 	return BUMP_SIZE.x * sin(turn * BUMP_WAVES.x) + BUMP_SIZE.y * sin(turn * BUMP_WAVES.y) + BUMP_SIZE.z * sin(turn * BUMP_WAVES.z)
 
 
-## Each lane is an endless row of numbered slots moving at the lane's speed.
-## A node shows one slot and jumps to a new one ahead once its car is far behind.
-func move_traffic(car: Dictionary) -> void:
-	var node: Node3D = car.node
-	var moved: float = distance - LANE_SPEEDS[car.lane] * clock
-	var first := floori(moved / SPACING) - 1
-	var slot: int = first + posmod(car.index - first, CARS_PER_LANE)
-	if slot != car.slot:
-		car.slot = slot
-		car.gap = INF
-	var stray: float = (hash(Vector2i(car.lane, slot)) % 1000 / 500.0 - 1.0) * STRAY
-	node.position = Vector3((car.lane - (LANE_SPEEDS.size() - 1) / 2.0) * LANE_WIDTH, 0, moved - slot * SPACING - stray)
-	if crashed:
+## A vehicle the player was alongside has dropped behind.
+func passed(car: Dictionary) -> void:
+	var gap: float = car.gap
+	sound.passed(car.node.position, gap, car.size.z)
+	if gap >= PASSES[-1][0] or on_shoulder():
 		return
-	if absf(node.position.z) < (CAR.z + car.size.z) / 2:
-		car.gap = minf(car.gap, absf(node.position.x - player.position.x) - (CAR.x + car.size.x) / 2)
-		if car.gap < 0.0:
-			crash()
-	elif node.position.z > 0.0:
-		if car.gap < CLOSE_GAP:
-			close_pass(car.gap)
-		car.gap = INF
-
-
-func close_pass(gap: float) -> void:
-	# Closer and faster both pay more: 100 points at most, times the combo.
-	var points := roundi(100.0 * (1.0 - gap / CLOSE_GAP * 0.5) * speed / TOP_SPEED) * combo
+	var kind: Array = PASSES.filter(func(entry): return gap < entry[0])[0]
+	var side := 1 if car.node.position.x > player.position.x else -1
+	var threaded: bool = last_pass[-side] < THREAD_TIME
+	last_pass[side] = 0.0
+	var points := roundi(kind[2] * (2 if threaded else 1) * speed_bonus()) * combo
 	score += points
-	combo = mini(combo + 1, MAX_COMBO)
-	combo_left = COMBO_TIME
-	$HUD/Message.text = "+%d" % points
+	passes += 1
+	combo = mini(combo + (2 if threaded else 1), MAX_COMBO)
+	top_combo = maxi(top_combo, combo)
+	combo_left = combo_time()
+	hud.call_out("Threaded!" if threaded else kind[1], "%.1f m   +%s" % [gap, hud.commas(points)], hud.GOLD if threaded else hud.WHITE)
+	hud.bump_combo()
+	sound.scored(combo)
+	if gap < PASSES[0][0]:
+		shake = maxf(shake, 0.35)
+		if hash(car.slot) % 2 == 0:
+			sound.honk(car.node.position)
 
 
-func crash() -> void:
+func crash(car: Dictionary) -> void:
 	crashed = true
-	speed = 0.0
+	crash_time = 0.0
+	var away := signf(player.position.x - car.node.position.x)
+	wreck_side = signf(player.position.x) if absf(player.position.x) > 4.0 else away
+	car.shove = -away
+	# Most of the speed goes into the other car and the bodywork.
+	speed = lerpf(Traffic.SPEEDS[car.lane], speed, 0.3)
 	side_speed = 0.0
+	scraping = 0
 	combo = 1
+	shake = 1.0
+	sound.crashed()
+	var new_best := score > best
 	best = maxi(best, score)
-	$HUD/Message.text = "CRASHED   %d points\nTap, Enter, Space or gamepad A to go again" % score
+	save()
+	hud.show_results({"new_best": new_best, "score": score, "top_speed": top_speed, "top_combo": top_combo,
+		"passes": passes, "metres": distance - started_at})
 
 
 func host() -> void:

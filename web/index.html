@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Mana</title>
-<meta name="claude:search" content="A 3D arcade driving game in the style of No Hesi. The player drives a blue sedan down an endless curving highway at sunset, passing traffic as closely as possible to build a score multiplier. Works with a keyboard, a gamepad or touch.">
+<meta name="claude:search" content="A 3D arcade driving game in the style of No Hesi. The player drives a blue sedan down an endless curving highway at sunset, passing traffic as closely as possible to build a score multiplier, with engine sound, saved best scores and paint colours to unlock. Works with a keyboard, a gamepad or touch.">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <style>
 *{box-sizing:border-box}
@@ -23,9 +23,9 @@ button:focus-visible{outline:3px solid #ffd23e;outline-offset:3px}
 <canvas id="canvas" tabindex="0" aria-label="Game view"></canvas>
 <div id="cover">
 <h1>Mana</h1>
-<p>Pass traffic as close and as fast as you dare. Touch a car and it's over.</p>
+<p>Cut between the cars as close and as fast as you dare. Touch one and it's over. Best with sound on.</p>
 <button id="drive" disabled>Loading</button>
-<p>Keyboard: WASD or arrows.<br>Touch: hold left or right to steer, both to brake.</p>
+<p>Keyboard: WASD or arrows.<br>Touch: slide a thumb to steer, add a second finger to brake.</p>
 </div>
 <script src="index.js"></script>
 <script>
@@ -42,7 +42,7 @@ button:focus-visible{outline:3px solid #ffd23e;outline-offset:3px}
   };
   const engine = new Engine({
     canvas: document.getElementById('canvas'), executable: 'index', mainPack: 'game.bin',
-    canvasResizePolicy: 2, focusCanvas: true, args: ['--audio-driver', 'Dummy'],
+    canvasResizePolicy: 2, focusCanvas: true,
     onProgress: n => { button.textContent = 'Loading ' + (n / 1048576).toFixed(0) + ' MB'; },
   });
   Promise.all([engine.init('index'), engine.preloadFile('game.bin', 'game.bin')]).then(() => {
@@ -52,7 +52,7 @@ button:focus-visible{outline:3px solid #ffd23e;outline-offset:3px}
     button.onclick = () => {
       button.disabled = true;
       button.textContent = 'Starting';
-      engine.start({ args: ['--main-pack', 'game.bin', '--audio-driver', 'Dummy'] }).then(() => { cover.hidden = true; canvas.focus(); }, fail);
+      engine.start({ args: ['--main-pack', 'game.bin'] }).then(() => { cover.hidden = true; canvas.focus(); }, fail);
     };
   }, fail);
 }

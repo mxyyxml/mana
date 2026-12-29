@@ -1,6 +1,53 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://main.gd" id="1"]
+
+[ext_resource type="Script" path="res://hud.gd" id="5"]
+[ext_resource type="FontFile" path="res://fonts/barlow-condensed-latin-600-normal.woff2" id="6"]
+[ext_resource type="FontFile" path="res://fonts/barlow-condensed-latin-700-italic.woff2" id="7"]
+
+[sub_resource type="StyleBoxFlat" id="panel"]
+content_margin_left = 36.0
+content_margin_top = 24.0
+content_margin_right = 36.0
+content_margin_bottom = 28.0
+bg_color = Color(0.09, 0.06, 0.1, 0.86)
+corner_radius_top_left = 6
+corner_radius_top_right = 6
+corner_radius_bottom_right = 6
+corner_radius_bottom_left = 6
+
+[sub_resource type="StyleBoxFlat" id="button"]
+content_margin_left = 18.0
+content_margin_top = 8.0
+content_margin_right = 18.0
+content_margin_bottom = 8.0
+bg_color = Color(1, 0.98, 0.94, 0.14)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="StyleBoxFlat" id="button_hover"]
+content_margin_left = 18.0
+content_margin_top = 8.0
+content_margin_right = 18.0
+content_margin_bottom = 8.0
+bg_color = Color(1, 0.98, 0.94, 0.3)
+corner_radius_top_left = 4
+corner_radius_top_right = 4
+corner_radius_bottom_right = 4
+corner_radius_bottom_left = 4
+
+[sub_resource type="Theme" id="theme"]
+default_font = ExtResource("6")
+default_font_size = 28
+Button/styles/normal = SubResource("button")
+Button/styles/hover = SubResource("button_hover")
+Button/styles/pressed = SubResource("button_hover")
+LineEdit/styles/normal = SubResource("button")
+PanelContainer/styles/panel = SubResource("panel")
+VBoxContainer/constants/separation = 10
 
 [sub_resource type="ProceduralSkyMaterial" id="2"]
 sky_top_color = Color(0.2, 0.33, 0.55, 1)
@@ -9,8 +56,8 @@ sky_curve = 0.12
 sky_energy_multiplier = 0.9
 ground_bottom_color = Color(0.12, 0.1, 0.08, 1)
 ground_horizon_color = Color(0.9, 0.6, 0.38, 1)
-sun_angle_max = 35.0
-sun_curve = 0.06
+sun_angle_max = 24.0
+sun_curve = 0.025
 
 [sub_resource type="Sky" id="3"]
 sky_material = SubResource("2")
@@ -48,7 +95,7 @@ script = ExtResource("1")
 environment = SubResource("4")
 
 [node name="Sun" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-13, 217, 0)
+rotation_degrees = Vector3(-14, 238, 0)
 light_color = Color(1, 0.72, 0.42, 1)
 light_energy = 2.2
 light_angular_distance = 0.8
@@ -72,58 +119,142 @@ rotation_degrees = Vector3(-10, 0, 0)
 far = 700.0
 
 [node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("5")
 
-[node name="Score" type="Label" parent="HUD"]
-offset_left = 32.0
-offset_top = 24.0
-theme_override_font_sizes/font_size = 32
-
-[node name="Speed" type="Label" parent="HUD"]
-anchors_preset = 3
-anchor_left = 1.0
-anchor_top = 1.0
+[node name="Paper" type="Control" parent="HUD"]
+anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
-offset_left = -332.0
-offset_top = -90.0
-offset_right = -32.0
-offset_bottom = -24.0
-theme_override_font_sizes/font_size = 48
-horizontal_alignment = 2
+mouse_filter = 2
 
-[node name="Message" type="Label" parent="HUD"]
-anchors_preset = 10
-anchor_right = 1.0
-offset_top = 130.0
-offset_bottom = 260.0
-theme_override_font_sizes/font_size = 40
-horizontal_alignment = 1
-
-[node name="Net" type="VBoxContainer" parent="HUD"]
-anchors_preset = 1
+[node name="MenuButton" type="Button" parent="HUD"]
 anchor_left = 1.0
 anchor_right = 1.0
-offset_left = -432.0
-offset_top = 24.0
-offset_right = -32.0
+offset_left = -120.0
+offset_top = 20.0
+offset_right = -24.0
+offset_bottom = 68.0
+focus_mode = 0
+theme = SubResource("theme")
+text = "Menu"
 
-[node name="Row" type="HBoxContainer" parent="HUD/Net"]
-alignment = 2
+[node name="Card" type="CenterContainer" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+theme = SubResource("theme")
+visible = false
 
-[node name="Host" type="Button" parent="HUD/Net/Row"]
+[node name="Panel" type="PanelContainer" parent="HUD/Card"]
+custom_minimum_size = Vector2(440, 0)
+
+[node name="Rows" type="VBoxContainer" parent="HUD/Card/Panel"]
+mouse_filter = 2
+
+[node name="Title" type="Label" parent="HUD/Card/Panel/Rows"]
+theme_override_fonts/font = ExtResource("7")
+theme_override_font_sizes/font_size = 48
+text = "Wrecked"
+horizontal_alignment = 1
+
+[node name="Score" type="Label" parent="HUD/Card/Panel/Rows"]
+theme_override_fonts/font = ExtResource("7")
+theme_override_font_sizes/font_size = 84
+text = "0"
+horizontal_alignment = 1
+
+[node name="Best" type="Label" parent="HUD/Card/Panel/Rows"]
+theme_override_colors/font_color = Color(1, 0.98, 0.94, 0.7)
+text = "Best 0"
+horizontal_alignment = 1
+
+[node name="Stats" type="Label" parent="HUD/Card/Panel/Rows"]
+text = ""
+horizontal_alignment = 1
+
+[node name="Paint" type="HBoxContainer" parent="HUD/Card/Panel/Rows"]
+mouse_filter = 2
+
+[node name="Previous" type="Button" parent="HUD/Card/Panel/Rows/Paint"]
+custom_minimum_size = Vector2(56, 48)
+focus_mode = 0
+text = "<"
+
+[node name="Name" type="Label" parent="HUD/Card/Panel/Rows/Paint"]
+size_flags_horizontal = 3
+text = ""
+horizontal_alignment = 1
+
+[node name="Next" type="Button" parent="HUD/Card/Panel/Rows/Paint"]
+custom_minimum_size = Vector2(56, 48)
+focus_mode = 0
+text = ">"
+
+[node name="Unlock" type="Label" parent="HUD/Card/Panel/Rows"]
+theme_override_colors/font_color = Color(1, 0.8, 0.3, 1)
+theme_override_font_sizes/font_size = 24
+text = ""
+horizontal_alignment = 1
+
+[node name="Again" type="Button" parent="HUD/Card/Panel/Rows"]
+custom_minimum_size = Vector2(0, 56)
+focus_mode = 0
+text = "Go again"
+
+[node name="Menu" type="CenterContainer" parent="HUD"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+theme = SubResource("theme")
+visible = false
+
+[node name="Panel" type="PanelContainer" parent="HUD/Menu"]
+custom_minimum_size = Vector2(520, 0)
+
+[node name="Rows" type="VBoxContainer" parent="HUD/Menu/Panel"]
+
+[node name="Title" type="Label" parent="HUD/Menu/Panel/Rows"]
+theme_override_fonts/font = ExtResource("7")
+theme_override_font_sizes/font_size = 48
+text = "Paused"
+
+[node name="Resume" type="Button" parent="HUD/Menu/Panel/Rows"]
+custom_minimum_size = Vector2(0, 52)
+focus_mode = 0
+text = "Resume"
+
+[node name="Sound" type="Button" parent="HUD/Menu/Panel/Rows"]
+custom_minimum_size = Vector2(0, 52)
+focus_mode = 0
+text = "Sound: on"
+
+[node name="Net" type="VBoxContainer" parent="HUD/Menu/Panel/Rows"]
+
+[node name="Heading" type="Label" parent="HUD/Menu/Panel/Rows/Net"]
+theme_override_colors/font_color = Color(1, 0.8, 0.3, 1)
+text = "Drive with friends"
+
+[node name="Row" type="HBoxContainer" parent="HUD/Menu/Panel/Rows/Net"]
+
+[node name="Host" type="Button" parent="HUD/Menu/Panel/Rows/Net/Row"]
 focus_mode = 0
 text = "Host"
 
-[node name="Address" type="LineEdit" parent="HUD/Net/Row"]
-custom_minimum_size = Vector2(200, 0)
+[node name="Address" type="LineEdit" parent="HUD/Menu/Panel/Rows/Net/Row"]
+size_flags_horizontal = 3
 focus_mode = 1
 placeholder_text = "Host's IP address"
 
-[node name="Join" type="Button" parent="HUD/Net/Row"]
+[node name="Join" type="Button" parent="HUD/Menu/Panel/Rows/Net/Row"]
 focus_mode = 0
 text = "Join"
 
-[node name="Status" type="Label" parent="HUD/Net"]
-text = "Radio: M play / pause, N next"
-horizontal_alignment = 2
+[node name="Status" type="Label" parent="HUD/Menu/Panel/Rows/Net"]
+text = "Playing alone"
+autowrap_mode = 2
+
+[node name="Radio" type="Label" parent="HUD/Menu/Panel/Rows/Net"]
+theme_override_colors/font_color = Color(1, 0.98, 0.94, 0.7)
+text = "Radio: open Spotify, then M plays or pauses and N skips"
 autowrap_mode = 2

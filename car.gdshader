@@ -7,6 +7,7 @@ render_mode world_vertex_coords;
 uniform vec3 paint : source_color;
 uniform int kind; // as in cars.gd
 uniform float brake = 0.0;
+uniform int blinker = 0; // -1 left, 1 right, 2 both
 uniform float spin = 0.0; // wheel angle
 uniform float rolling = 1.0; // 0 when parked, 1 when the spokes blur together
 
@@ -159,6 +160,10 @@ void fragment() {
 		trim *= 1.0 - lit;
 		light = vec3(1.0, 0.03, 0.015) * inside(led) * (1.3 + 5.0 * brake);
 		light += vec3(1.0, 0.02, 0.01) * lit * (0.04 + 0.8 * brake);
+		if (blinker == 2 || blinker != 0 && UV.x * float(blinker) > 0.0) {
+			float flash = step(0.45, fract(TIME * 1.5)) * lit * smoothstep(0.55, 0.6, p.x);
+			light = mix(light, vec3(1.0, 0.3, 0.0) * 2.0, flash);
+		}
 	} else if (part == NOSE) {
 		vec2 p = vec2(abs(UV.x), UV.y);
 		trim = inside(kind == BMW ? min(box(p, vec2(0.14, 0.45), vec2(0.11, 0.18), 0.05), p.y - 0.27) : box(p, vec2(0.0, 0.45), vec2(0.5, 0.1), 0.04));
